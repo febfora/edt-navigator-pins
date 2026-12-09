@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+    <extension point="org.eclipse.ui.menus">
+        <menuContribution allPopups="false"
+                          locationURI="popup:com._1c.g5.v8.dt.navigator.ui.navigator.popup?after=group.open">
+            <dynamic id="local.edt.navigator.pin.context" class="local.edt.navigator.pin.PinContextMenu"/>
+        </menuContribution>
+        <menuContribution locationURI="toolbar:com._1c.g5.v8.dt.ui2.navigator">
+            <control id="local.edt.navigator.pin.toolbar" class="local.edt.navigator.pin.PinToolbar"/>
+        </menuContribution>
+    </extension>
+</plugin>

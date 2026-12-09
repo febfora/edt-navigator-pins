@@ -1,0 +1,19 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: EDT Navigator Pin
+Bundle-SymbolicName: local.edt.navigator.pin;singleton:=true
+Bundle-Version: 1.2.0
+Bundle-RequiredExecutionEnvironment: JavaSE-17
+Require-Bundle: org.eclipse.core.commands,
+ org.eclipse.core.runtime,
+ org.eclipse.core.resources,
+ org.eclipse.emf.ecore,
+ org.eclipse.equinox.preferences,
+ org.eclipse.jface,
+ org.eclipse.swt,
+ org.eclipse.ui,
+ org.eclipse.ui.navigator,
+ org.osgi.service.prefs,
+ com._1c.g5.v8.dt.metadata
+Bundle-ActivationPolicy: lazy
+
