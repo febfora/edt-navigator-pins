@@ -50,6 +50,7 @@ public final class PinToolbar extends WorkbenchWindowControlContribution {
             normal = NavigatorPins.image("pin.png").createImage();
             active = NavigatorPins.image("pin-active.png").createImage();
             button = new ToolItem(control, SWT.DROP_DOWN);
+            control.addListener(SWT.MouseEnter, event -> bind());
             button.addListener(SWT.Selection, event -> {
                 bind();
                 if (navigator == null) {
@@ -95,7 +96,8 @@ public final class PinToolbar extends WorkbenchWindowControlContribution {
         }
 
         private void update() {
-            boolean filtered = navigator != null && navigator.isFiltered();
+            boolean filtered = navigator != null && !navigator.viewer.getControl().isDisposed()
+                    && navigator.isFiltered();
             button.setImage(filtered ? active : normal);
             button.setText(Integer.toString(navigator == null ? 0 : navigator.pins.size()));
             button.setToolTipText(filtered ? "Показать все объекты. Стрелка открывает список закреплений."
