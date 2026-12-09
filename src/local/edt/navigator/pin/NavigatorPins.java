@@ -1,6 +1,7 @@
 package local.edt.navigator.pin;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +35,7 @@ import org.eclipse.ui.IWorkingSet;
 import org.eclipse.ui.dialogs.ListSelectionDialog;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
+import org.eclipse.ui.navigator.INavigatorFilterService;
 import org.osgi.service.prefs.BackingStoreException;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -51,13 +53,13 @@ final class NavigatorPins extends ViewerFilter {
 
     static final String VIEW_ID = "com._1c.g5.v8.dt.ui2.navigator";
     private static final String CONTROL_KEY = NavigatorPins.class.getName();
+    private static final String EDT_FILTER_PACKAGE = "com._1c.g5.v8.dt.internal.navigator.ui.filters.";
     private static final int MARKER_GAP = 3;
     private static PinStore workspacePins;
 
     final CommonViewer viewer;
     final PinStore pins;
     private final CommonNavigator navigator;
-    private boolean filtered;
 
     private NavigatorPins(CommonNavigator navigator, PinStore pins) {
         this.navigator = navigator;
@@ -110,15 +112,28 @@ final class NavigatorPins extends ViewerFilter {
     }
 
     boolean isFiltered() {
-        return filtered;
+        return Arrays.asList(viewer.getFilters()).contains(this);
+    }
+
+    private boolean checkEdtFilters(String title) {
+        INavigatorFilterService filters = viewer.getNavigatorContentService().getFilterService();
+        if (filters.isActive(EDT_FILTER_PACKAGE + "NavigatorSearchFilter")
+                || filters.isActive(EDT_FILTER_PACKAGE + "NavigatorSubsystemsFilter")) {
+            MessageDialog.openInformation(viewer.getControl().getShell(), title,
+                    "Очистите поиск и отключите отбор по подсистемам в навигаторе EDT, затем повторите действие."
+                    + " Эти отборы могут скрывать закреплённые объекты, их формы и реквизиты.");
+            return false;
+        }
+        return true;
     }
 
     void toggle() {
-        if (filtered) {
-            filtered = false;
+        if (isFiltered()) {
             viewer.removeFilter(this);
         } else if (pins.size() > 0) {
-            filtered = true;
+            if (!checkEdtFilters("Показать закреплённые")) {
+                return;
+            }
             viewer.addFilter(this);
             for (PinStore.Pin pin : pins.all()) {
                 TreePath path = resolve(pin);
@@ -168,6 +183,9 @@ final class NavigatorPins extends ViewerFilter {
     }
 
     void pinInOtherProjects(PinStore.Pin sourcePin) {
+        if (!checkEdtFilters("Поиск в других проектах")) {
+            return;
+        }
         TreePath source = resolve(sourcePin);
         if (source == null || !(viewer.getContentProvider() instanceof ITreeContentProvider content)) {
             MessageDialog.openInformation(viewer.getControl().getShell(), "Поиск в других проектах",
@@ -275,7 +293,8 @@ final class NavigatorPins extends ViewerFilter {
                 return;
             }
         }
-        if (MessageDialog.openQuestion(viewer.getControl().getShell(), "Закрепление недоступно",
+        if (checkEdtFilters("Закрепление недоступно")
+                && MessageDialog.openQuestion(viewer.getControl().getShell(), "Закрепление недоступно",
                 "Объект не найден в текущем дереве. Открепить его?")) {
             change(List.of(pin), false);
         }
@@ -293,10 +312,12 @@ final class NavigatorPins extends ViewerFilter {
     }
 
     private void refresh() {
-        if (filtered && pins.size() == 0) {
-            toggle();
-        } else if (filtered) {
-            viewer.refresh();
+        if (isFiltered()) {
+            if (pins.size() == 0) {
+                viewer.removeFilter(this);
+            } else {
+                viewer.refresh();
+            }
         } else {
             viewer.getTree().redraw();
         }
