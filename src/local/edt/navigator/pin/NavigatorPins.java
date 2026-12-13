@@ -11,6 +11,8 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
+import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jface.action.IAction;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
@@ -26,8 +28,11 @@ import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.jface.viewers.ViewerFilter;
 import org.eclipse.jface.window.Window;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.events.ModifyListener;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.ui.IWorkbenchWindow;
@@ -54,6 +59,10 @@ final class NavigatorPins extends ViewerFilter {
     static final String VIEW_ID = "com._1c.g5.v8.dt.ui2.navigator";
     private static final String CONTROL_KEY = NavigatorPins.class.getName();
     private static final String EDT_FILTER_PACKAGE = "com._1c.g5.v8.dt.internal.navigator.ui.filters.";
+    private static final String SEARCH = EDT_FILTER_PACKAGE + "NavigatorSearchFilter";
+    private static final String SUBSYSTEMS = EDT_FILTER_PACKAGE + "NavigatorSubsystemsFilter";
+    private final NavigationMode mode;
+    private final List<Runnable> modeListeners = new ArrayList<>();
     private static final int MARKER_GAP = 3;
     private static PinStore workspacePins;
 
@@ -66,6 +75,23 @@ final class NavigatorPins extends ViewerFilter {
         this.viewer = navigator.getCommonViewer();
         this.pins = pins;
 
+        StyledText search = searchBox();
+        mode = createMode(search);
+        var display = viewer.getTree().getDisplay();
+        var preferences = InstanceScope.INSTANCE.getNode("org.eclipse.ui.navigator");
+        IEclipsePreferences.IPreferenceChangeListener filterChange = event -> {
+            if (event.getKey().equals(VIEW_ID + ".filterActivation") && !display.isDisposed()) {
+                display.asyncExec(mode::filtersChanged);
+            }
+        };
+        preferences.addPreferenceChangeListener(filterChange);
+        ModifyListener edit = event -> mode.searchChanged();
+        if (search != null) {
+            search.addModifyListener(edit);
+            mode.searchChanged();
+            display.asyncExec(mode::filtersChanged);
+        }
+
         Image marker = image("pin.png").createImage();
         Runnable changes = this::refresh;
         pins.addListener(changes);
@@ -77,6 +103,10 @@ final class NavigatorPins extends ViewerFilter {
         viewer.getTree().addListener(SWT.PaintItem, event -> paintPin(event, marker));
         viewer.getTree().addDisposeListener(event -> {
             pins.removeListener(changes);
+            preferences.removePreferenceChangeListener(filterChange);
+            if (search != null && !search.isDisposed()) {
+                search.removeModifyListener(edit);
+            }
             marker.dispose();
         });
         viewer.getTree().redraw();
@@ -117,8 +147,8 @@ final class NavigatorPins extends ViewerFilter {
 
     private boolean checkEdtFilters(String title) {
         INavigatorFilterService filters = viewer.getNavigatorContentService().getFilterService();
-        if (filters.isActive(EDT_FILTER_PACKAGE + "NavigatorSearchFilter")
-                || filters.isActive(EDT_FILTER_PACKAGE + "NavigatorSubsystemsFilter")) {
+        if (filters.isActive(SEARCH)
+                || filters.isActive(SUBSYSTEMS)) {
             MessageDialog.openInformation(viewer.getControl().getShell(), title,
                     "Очистите поиск и отключите отбор по подсистемам в навигаторе EDT, затем повторите действие."
                     + " Эти отборы могут скрывать закреплённые объекты, их формы и реквизиты.");
@@ -127,13 +157,102 @@ final class NavigatorPins extends ViewerFilter {
         return true;
     }
 
+    private StyledText searchBox() {
+        for (var parent = viewer.getTree().getParent(); parent != null && parent != navigator.getSite().getShell();
+                parent = parent.getParent()) {
+            for (Control child : parent.getChildren()) {
+                if (child instanceof StyledText text && child.getClass().getName()
+                        .equals("com._1c.g5.v8.dt.common.ui.controls.search.SearchBox")) {
+                    return text;
+                }
+            }
+        }
+        return null;
+    }
+
+    void addModeListener(Runnable listener) {
+        modeListeners.add(listener);
+    }
+
+    void removeModeListener(Runnable listener) {
+        modeListeners.remove(listener);
+    }
+
+    private NavigationMode createMode(StyledText search) {
+        var filters = viewer.getNavigatorContentService().getFilterService();
+        var tree = viewer.getTree();
+        return new NavigationMode() {
+            @Override boolean disposed() { return tree.isDisposed() || (search != null && search.isDisposed()); }
+            @Override boolean hasQuery() { return search != null && !search.getText().isEmpty(); }
+            @Override boolean searchActive() { return filters.isActive(SEARCH); }
+            @Override boolean subsystemActive() { return filters.isActive(SUBSYSTEMS); }
+            @Override boolean busy() { return !tree.getEnabled(); }
+            @Override void later(int delay, Runnable task) { tree.getDisplay().timerExec(delay, task); }
+            @Override void clearSearch() { search.setText(""); }
+            @Override void resetSubsystems() { deactivate(SUBSYSTEMS); }
+            @Override void resetStaleSearch() {
+                if (search != null) {
+                    deactivate(SEARCH);
+                    viewer.refresh();
+                }
+            }
+            @Override void displayPins(boolean show) {
+                if (show) {
+                    showPins();
+                } else if (isFiltered()) {
+                    viewer.removeFilter(NavigatorPins.this);
+                }
+                List.copyOf(modeListeners).forEach(Runnable::run);
+            }
+            @Override void reportFailure() {
+                MessageDialog.openInformation(tree.getShell(), "Закрепления",
+                        "EDT не завершила обновление дерева. Повторите переход после завершения поиска.");
+            }
+        };
+    }
+
+    private void deactivate(String id) {
+        // Use the same removal path as EDT so other navigator filters stay intact.
+        try {
+            var deactivate = navigator.getClass().getClassLoader()
+                    .loadClass("com._1c.g5.v8.dt.navigator.util.NavigatorUtil")
+                    .getMethod("deactivateFilter", CommonNavigator.class, String.class);
+            if (SUBSYSTEMS.equals(id)) {
+                var filters = viewer.getNavigatorContentService().getFilterService();
+                for (ViewerFilter filter : filters.getVisibleFilters(true)) {
+                    if (filter.getClass().getName().equals(id)) {
+                        filter.getClass().getMethod("deactivate").invoke(filter);
+                        break;
+                    }
+                }
+            }
+            deactivate.invoke(null, navigator, id);
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            // Fall back to the Eclipse filter service when EDT changes its utility API.
+            var filters = viewer.getNavigatorContentService().getFilterService();
+            if (filters.isActive(id)) {
+                String[] remaining = Arrays.stream(filters.getVisibleFilterDescriptors())
+                        .map(descriptor -> descriptor.getId())
+                        .filter(key -> !key.equals(id) && filters.isActive(key))
+                        .toArray(String[]::new);
+                filters.activateFilterIdsAndUpdateViewer(remaining);
+            }
+        }
+    }
+
     void toggle() {
         if (isFiltered()) {
-            viewer.removeFilter(this);
+            mode.showAll();
         } else if (pins.size() > 0) {
-            if (!checkEdtFilters("Показать закреплённые")) {
-                return;
-            }
+            mode.navigate(mode::showPinned);
+        } else {
+            MessageDialog.openInformation(viewer.getControl().getShell(), "Закрепления",
+                    "Выделите нужные объекты и выберите в контекстном меню «Закрепить».");
+        }
+    }
+
+    private void showPins() {
+        if (pins.size() > 0 && !isFiltered()) {
             viewer.addFilter(this);
             for (PinStore.Pin pin : pins.all()) {
                 TreePath path = resolve(pin);
@@ -141,9 +260,6 @@ final class NavigatorPins extends ViewerFilter {
                     viewer.setExpandedState(path.getParentPath(), true);
                 }
             }
-        } else {
-            MessageDialog.openInformation(viewer.getControl().getShell(), "Закрепления",
-                    "Выделите нужные объекты и выберите в контекстном меню «Закрепить».");
         }
     }
 
@@ -280,8 +396,13 @@ final class NavigatorPins extends ViewerFilter {
     }
 
     void open(PinStore.Pin pin) {
+        mode.navigate(() -> openVisible(pin));
+    }
+
+    private void openVisible(PinStore.Pin pin) {
         TreePath path = resolve(pin);
         if (path != null) {
+            viewer.refresh(path.getLastSegment());
             TreeSelection selection = new TreeSelection(path, viewer.getComparer());
             viewer.setSelection(selection, true);
             if (viewer.getSelection().equals(selection)) {
@@ -312,12 +433,10 @@ final class NavigatorPins extends ViewerFilter {
     }
 
     private void refresh() {
-        if (isFiltered()) {
-            if (pins.size() == 0) {
-                viewer.removeFilter(this);
-            } else {
-                viewer.refresh();
-            }
+        if (pins.size() == 0) {
+            mode.showAll();
+        } else if (isFiltered()) {
+            viewer.refresh();
         } else {
             viewer.getTree().redraw();
         }

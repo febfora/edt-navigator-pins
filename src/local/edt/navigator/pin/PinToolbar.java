@@ -60,7 +60,6 @@ public final class PinToolbar extends WorkbenchWindowControlContribution {
                     showMenu();
                 } else {
                     navigator.toggle();
-                    update();
                 }
             });
             control.addDisposeListener(event -> dispose());
@@ -86,16 +85,21 @@ public final class PinToolbar extends WorkbenchWindowControlContribution {
             if (current != navigator) {
                 if (navigator != null) {
                     navigator.pins.removeListener(change);
+                    navigator.removeModeListener(change);
                 }
                 navigator = current;
                 if (navigator != null) {
                     navigator.pins.addListener(change);
+                    navigator.addModeListener(change);
                 }
             }
             update();
         }
 
         private void update() {
+            if (control.isDisposed()) {
+                return;
+            }
             boolean filtered = navigator != null && !navigator.viewer.getControl().isDisposed()
                     && navigator.isFiltered();
             button.setImage(filtered ? active : normal);
@@ -172,6 +176,7 @@ public final class PinToolbar extends WorkbenchWindowControlContribution {
             }
             if (navigator != null) {
                 navigator.pins.removeListener(change);
+                navigator.removeModeListener(change);
             }
             if (menu != null && !menu.isDisposed()) {
                 menu.dispose();
